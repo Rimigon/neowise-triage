@@ -4,7 +4,8 @@ import { pathToFileURL } from "node:url";
 import { classify } from "./mock-ai.mjs";
 
 const html = await readFile(new URL("./index.html", import.meta.url));
-const MODEL_TIMEOUT_MS = 300;
+export const MODEL_TIMEOUT_MS = 300;
+const MAX_BODY_BYTES = 64 * 1024;
 const ALLOWED_TOPICS = new Set(["delivery", "pricing", "other"]);
 
 function json(response, status, body) {
@@ -15,9 +16,29 @@ function json(response, status, body) {
 function readBody(request) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    request.on("data", (chunk) => chunks.push(chunk));
-    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    request.on("error", reject);
+    let size = 0;
+    let settled = false;
+
+    request.on("data", (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        settled = true;
+        reject(new Error("body_too_large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    });
+    request.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
   });
 }
 
@@ -64,19 +85,26 @@ async function classifyWithTimeout(text) {
 }
 
 async function handleTriage(request, response) {
-  const text = parseTriageRequest(await readBody(request));
+  let raw;
+  try {
+    raw = await readBody(request);
+  } catch {
+    return json(response, 400, { status: "invalid_input" });
+  }
+
+  const text = parseTriageRequest(raw);
   if (text === null) {
     return json(response, 400, { status: "invalid_input" });
   }
 
-  let raw;
+  let modelRaw;
   try {
-    raw = await classifyWithTimeout(text);
+    modelRaw = await classifyWithTimeout(text);
   } catch {
     return json(response, 200, { status: "manual_review", topic: null, draft: null });
   }
 
-  const result = parseModelResult(raw);
+  const result = parseModelResult(modelRaw);
   if (!result) {
     return json(response, 200, { status: "manual_review", topic: null, draft: null });
   }

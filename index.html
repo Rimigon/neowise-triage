@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
@@ -27,13 +27,14 @@
     <textarea id="message" rows="4"></textarea>
     <button id="submit" type="submit">Разобрать заявку</button>
   </form>
-  <section id="result" class="result" aria-live="polite" hidden></section>
+  <section id="result" class="result" role="status" aria-live="polite" aria-atomic="true" hidden></section>
   <script type="module">
     const TOPIC_LABELS = {
       delivery: "Доставка",
       pricing: "Цена",
       other: "Другое",
     };
+    const CLIENT_TIMEOUT_MS = 5000;
 
     const form = document.querySelector("#triage-form");
     const input = document.querySelector("#message");
@@ -60,8 +61,8 @@
       const notice = document.createElement("p");
       notice.className = `notice ${kind}`;
       notice.textContent = message;
-      result.append(notice);
       result.hidden = false;
+      result.append(notice);
     }
 
     function showReady(topic, draft) {
@@ -77,8 +78,8 @@
       draftLine.className = "draft";
       draftLine.textContent = draft;
 
-      result.append(topicLine, hint, draftLine);
       result.hidden = false;
+      result.append(topicLine, hint, draftLine);
     }
 
     form.addEventListener("submit", async (event) => {
@@ -96,6 +97,11 @@
 
       const requestId = latestRequest;
       const controller = new AbortController();
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, CLIENT_TIMEOUT_MS);
       activeRequest = controller;
       button.disabled = true;
       button.textContent = "Разбираем...";
@@ -114,20 +120,19 @@
         if (data?.status === "ready") {
           showReady(data.topic, data.draft);
         } else if (data?.status === "manual_review") {
-          clearResult();
           showNotice("Не удалось разобрать заявку автоматически. Разберите ее вручную.", "manual");
         } else if (data?.status === "invalid_input") {
-          clearResult();
           showNotice("Введите текст заявки.", "error");
         } else {
-          clearResult();
           showNotice("Сервис ответил непонятно. Разберите заявку вручную.", "error");
         }
       } catch {
-        if (controller.signal.aborted || requestId !== latestRequest) return;
+        if (requestId !== latestRequest) return;
+        if (controller.signal.aborted && !timedOut) return;
         clearResult();
         showNotice("Сервис недоступен. Разберите заявку вручную.", "error");
       } finally {
+        clearTimeout(timeoutId);
         if (activeRequest === controller) activeRequest = null;
         if (requestId === latestRequest) {
           button.disabled = false;
