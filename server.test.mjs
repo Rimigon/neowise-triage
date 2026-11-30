@@ -75,6 +75,22 @@ test("falls back to manual review on timeout", async () => {
   assert.ok(elapsed < 1100, `timeout did not cut the 1200ms model call: ${elapsed}ms`);
 });
 
+test("keeps a timeout and a successful request independent", async () => {
+  const [slow, fast] = await Promise.all([
+    post({ text: "[timeout]" }),
+    post({ text: "Доставка" }),
+  ]);
+
+  assert.equal(slow.status, 200);
+  assert.deepEqual(await slow.json(), { status: "manual_review", topic: null, draft: null });
+
+  assert.equal(fast.status, 200);
+  const data = await fast.json();
+  assert.equal(data.status, "ready");
+  assert.equal(data.topic, "delivery");
+  assert.ok(data.draft.trim().length > 0);
+});
+
 test("falls back to manual review on invalid model output", async () => {
   for (const text of ["[bad-json]", "[bad-topic]", "[empty-draft]"]) {
     const response = await post({ text });

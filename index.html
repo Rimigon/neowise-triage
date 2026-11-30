@@ -40,6 +40,17 @@
     const button = document.querySelector("#submit");
     const result = document.querySelector("#result");
 
+    let activeRequest = null;
+    let latestRequest = 0;
+
+    function cancelActiveRequest() {
+      latestRequest += 1;
+      if (activeRequest) {
+        activeRequest.abort();
+        activeRequest = null;
+      }
+    }
+
     function clearResult() {
       result.replaceChildren();
       result.hidden = true;
@@ -73,12 +84,19 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const text = input.value.trim();
+      cancelActiveRequest();
+
       if (!text) {
         clearResult();
         showNotice("Введите текст заявки.", "error");
+        button.disabled = false;
+        button.textContent = "Разобрать заявку";
         return;
       }
 
+      const requestId = latestRequest;
+      const controller = new AbortController();
+      activeRequest = controller;
       button.disabled = true;
       button.textContent = "Разбираем...";
       clearResult();
@@ -88,8 +106,10 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text }),
+          signal: controller.signal,
         });
         const data = await response.json().catch(() => null);
+        if (requestId !== latestRequest) return;
 
         if (data?.status === "ready") {
           showReady(data.topic, data.draft);
@@ -104,11 +124,15 @@
           showNotice("Сервис ответил непонятно. Разберите заявку вручную.", "error");
         }
       } catch {
+        if (controller.signal.aborted || requestId !== latestRequest) return;
         clearResult();
         showNotice("Сервис недоступен. Разберите заявку вручную.", "error");
       } finally {
-        button.disabled = false;
-        button.textContent = "Разобрать заявку";
+        if (activeRequest === controller) activeRequest = null;
+        if (requestId === latestRequest) {
+          button.disabled = false;
+          button.textContent = "Разобрать заявку";
+        }
       }
     });
   </script>
